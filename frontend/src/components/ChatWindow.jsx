@@ -36,7 +36,7 @@ export default function ChatWindow({ messages, onSend, loading }) {
                 ].map(hint => (
                   <button
                     key={hint}
-                    onClick={() => onSend(hint)}
+                    onClick={() => onSend(hint, [])}
                     className="text-xs px-3 py-1.5 rounded-full border border-gray-200 text-gray-500
                       hover:bg-gray-50 hover:text-gray-700 transition-colors"
                   >

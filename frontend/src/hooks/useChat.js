@@ -51,12 +51,13 @@ export function useChat() {
     }
   }, []);
 
-  const send = useCallback(async (text) => {
-    if (!text.trim()) return;
+  const send = useCallback(async (text, files = []) => {
+    if (!text.trim() && files.length === 0) return;
     setLoading(true);
     setError(null);
 
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text };
+    const attachments = files.map(f => ({ filename: f.name, size: f.size }));
+    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text, attachments };
     setMessages(prev => [...prev, userMsg]);
 
     try {
@@ -68,7 +69,7 @@ export function useChat() {
         setModelId(data.model_id);
       }
 
-      const data = await sendMessage(sid, text);
+      const data = await sendMessage(sid, text, files);
       setMessages(prev => [...prev, {
         id: data.message.id,
         role: 'agent',

@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import auth, chat, sessions, reports
 from app.knowledge.loader import get_examples, get_sop_text
+from app.knowledge.rubric_loader import get_rubrics
+from app.core.rubric_config import check_mapping_integrity
 
 
 @asynccontextmanager
@@ -22,6 +24,15 @@ async def lifespan(app: FastAPI):
 
     sop = get_sop_text()
     print(f"  Loaded SOP ({len(sop)} chars)")
+
+    rubrics = get_rubrics()
+    if rubrics:
+        for rid, rubric in rubrics.items():
+            print(f"  Loaded scorecard rubric '{rid}' ({len(rubric.elements)} elements)")
+        for problem in check_mapping_integrity(rubrics):
+            print(f"  [RUBRIC WARNING] {problem}")
+    else:
+        print("  No scorecard rubrics loaded — scorecard features disabled")
     print("Ready.")
     yield
 

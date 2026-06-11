@@ -26,8 +26,5 @@ dist/
 # Claude
 .claude/
 
-# Data (large files, example reports)
-backend/data/
-
 # Misc
 *.log

@@ -75,6 +75,11 @@ PHASE1_TOOL_PARAMS = {
             "items": {"type": "string", "enum": VALID_FIELD_IDS},
             "description": "Field IDs of EXISTING filled fields that should be rewritten because new info changes them. Empty list if no existing fields are affected.",
         },
+        "clear_fields": {
+            "type": "array",
+            "items": {"type": "string", "enum": VALID_FIELD_IDS},
+            "description": "Field IDs to CLEAR/REMOVE. Use when user says 'remove X', 'delete X', 'clear X'. The field value will be set to empty.",
+        },
     },
     "required": ["intent", "extractions", "affected_fields"],
 }
@@ -190,7 +195,7 @@ class AzureOpenAIProvider(LLMProvider):
         )
 
         choice = response.choices[0]
-        result = {"intent": "new_info", "extractions": [], "affected_fields": []}
+        result = {"intent": "new_info", "extractions": [], "affected_fields": [], "clear_fields": []}
         if choice.message.tool_calls:
             for tc in choice.message.tool_calls:
                 if tc.function.name == "analyze_extraction":
@@ -199,6 +204,7 @@ class AzureOpenAIProvider(LLMProvider):
                         result["intent"] = args.get("intent", "new_info")
                         result["extractions"] = args.get("extractions", [])
                         result["affected_fields"] = args.get("affected_fields", [])
+                        result["clear_fields"] = args.get("clear_fields", [])
                     except json.JSONDecodeError:
                         pass
         return result
@@ -291,12 +297,13 @@ class ClaudeProvider(LLMProvider):
             tool_choice={"type": "tool", "name": "analyze_extraction"},
         )
 
-        result = {"intent": "new_info", "extractions": [], "affected_fields": []}
+        result = {"intent": "new_info", "extractions": [], "affected_fields": [], "clear_fields": []}
         for block in response.content:
             if block.type == "tool_use" and block.name == "analyze_extraction":
                 result["intent"] = block.input.get("intent", "new_info")
                 result["extractions"] = block.input.get("extractions", [])
                 result["affected_fields"] = block.input.get("affected_fields", [])
+                result["clear_fields"] = block.input.get("clear_fields", [])
         return result
 
     async def write_section(self, system_prompt: str) -> str:

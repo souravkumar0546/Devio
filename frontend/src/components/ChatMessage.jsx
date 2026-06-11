@@ -27,6 +27,20 @@ export default function ChatMessage({ message }) {
         <div className="prose prose-sm prose-gray max-w-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
           <Markdown>{message.content}</Markdown>
         </div>
+        {message.attachments && message.attachments.length > 0 && (
+          <div className={`mt-2 pt-2 flex flex-wrap gap-1.5 ${isUser ? 'border-t border-gray-700' : 'border-t border-gray-200'}`}>
+            {message.attachments.map((a, i) => (
+              <span key={i} className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full
+                ${isUser ? 'bg-gray-800 text-gray-300' : 'bg-violet-50 text-violet-600 border border-violet-200'}`}>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                </svg>
+                {a.filename}
+              </span>
+            ))}
+          </div>
+        )}
         {message.fields_updated && message.fields_updated.length > 0 && (
           <div className="mt-2 pt-2 border-t border-gray-200 flex flex-wrap gap-1">
             {message.fields_updated.map(f => (

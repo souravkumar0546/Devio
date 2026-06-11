@@ -95,7 +95,7 @@ function App() {
         <div className="w-1/2 flex flex-col min-w-0 border-r border-gray-200">
           <ChatWindow
             messages={chat.messages}
-            onSend={(text) => chat.send(text)}
+            onSend={(text, files) => chat.send(text, files)}
             loading={chat.loading}
           />
         </div>

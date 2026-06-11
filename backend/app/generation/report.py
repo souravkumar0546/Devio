@@ -153,20 +153,20 @@ def generate_docx(session: Session) -> io.BytesIO:
     # 5.3 Root Cause Analysis
     doc.add_paragraph("5.3 Root Cause Analysis:")
 
-    # Include whichever RCA tools were used
+    # RCA tools — show all section numbers, content only if filled
     rca_tools = [
-        ("5.3.1", "GEMBA WALK", "gemba_walk"),
-        ("5.3.2", "PROCESS MAPPING AND GAP ANALYSIS", "process_mapping"),
-        ("5.3.3", "BRAINSTORMING", "brainstorming"),
-        ("5.3.4", "Fish bone analysis", "fishbone"),
-        ("5.3.5", "Fault Tree Analysis", "fault_tree"),
-        ("5.3.6", "Pareto Analysis", "pareto"),
-        ("5.3.7", "5-WHY Analysis", "five_why"),
+        ("5.3.1", "GEMBA WALK (if applicable)", "gemba_walk"),
+        ("5.3.2", "PROCESS MAPPING AND GAP ANALYSIS (if applicable)", "process_mapping"),
+        ("5.3.3", "BRAINSTORMING (if applicable)", "brainstorming"),
+        ("5.3.4", "Fish bone analysis (if applicable)", "fishbone"),
+        ("5.3.5", "Fault Tree Analysis (if applicable)", "fault_tree"),
+        ("5.3.6", "Pareto Analysis (if applicable)", "pareto"),
+        ("5.3.7", "5-WHY Analysis (if applicable)", "five_why"),
     ]
     for sec_num, sec_title, field_id in rca_tools:
+        doc.add_paragraph(f"{sec_num} {sec_title}:")
         val = _field_val(session, field_id)
         if val:
-            doc.add_paragraph(f"{sec_num} {sec_title}:")
             doc.add_paragraph(val)
 
     # 5.4 Summary
@@ -199,12 +199,27 @@ def generate_docx(session: Session) -> io.BytesIO:
 
     # Section 7: CAPA
     _add_section_heading(doc, "7", "CORRECTIVE AND PREVENTIVE ACTIONS")
-    doc.add_paragraph("Corrections:")
-    _add_field_content(doc, _field_val(session, "corrections"))
-    doc.add_paragraph("Corrective Actions:")
-    _add_field_content(doc, _field_val(session, "corrective_actions"))
-    doc.add_paragraph("Preventive Actions:")
-    _add_field_content(doc, _field_val(session, "preventive_actions"))
+
+    capa_sections = [
+        ("Corrections", "corrections"),
+        ("Corrective Actions", "corrective_actions"),
+        ("Preventive Actions", "preventive_actions"),
+    ]
+    for capa_title, field_id in capa_sections:
+        doc.add_paragraph(f"{capa_title}:")
+        val = _field_val(session, field_id)
+        if val:
+            # Strip any LLM-generated table headers before rendering
+            cleaned = val
+            for noise in ["Sl. No.", "Correction ", "Corrective Action ", "Preventive Action ",
+                          "Responsibility (Department)", "Target Timeline", "Target Time line"]:
+                cleaned = cleaned.replace(noise, "")
+            # Remove lines that are just whitespace after stripping
+            lines = [l for l in cleaned.split("\n") if l.strip()]
+            doc.add_paragraph("\n".join(lines))
+        else:
+            p = doc.add_paragraph("[TO BE COMPLETED]")
+            p.runs[0].italic = True
 
     # Section 8: Conclusion
     _add_section_heading(doc, "8", "CONCLUSION")

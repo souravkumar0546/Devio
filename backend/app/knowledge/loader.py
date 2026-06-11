@@ -76,6 +76,35 @@ def extract_pdf(path: Path) -> str:
     return "\n".join(text_parts)
 
 
+async def extract_uploaded_file(upload_file) -> tuple[str, str]:
+    """Extract text from an uploaded file (UploadFile from FastAPI).
+    Returns (filename, extracted_text)."""
+    import tempfile
+    content = await upload_file.read()
+    filename = upload_file.filename or "unknown"
+    suffix = Path(filename).suffix.lower()
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(content)
+        tmp_path = Path(tmp.name)
+
+    try:
+        if suffix == ".pdf":
+            text = extract_pdf(tmp_path)
+        elif suffix == ".docx":
+            text = extract_docx(tmp_path)
+        elif suffix == ".doc":
+            text = extract_doc(tmp_path)
+        elif suffix in (".txt", ".csv", ".log"):
+            text = content.decode("utf-8", errors="replace")
+        else:
+            text = f"[Unsupported file type: {suffix}]"
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    return filename, text
+
+
 def load_deviation_examples() -> list[DeviationExample]:
     """Load all deviation examples from the data/examples folder."""
     examples = []

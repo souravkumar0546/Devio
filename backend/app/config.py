@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     examples_dir: Path = data_dir / "examples"
     template_dir: Path = data_dir / "template"
     sop_dir: Path = data_dir / "sop"
+    rubrics_dir: Path = data_dir / "rubrics"
 
     class Config:
         env_file = ".env"

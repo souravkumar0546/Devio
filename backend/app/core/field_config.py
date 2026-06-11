@@ -16,15 +16,17 @@ FIELD_CLASS: dict[str, str] = {
     # Session fields
     "initiator": "session",
 
-    # User fields — only user can provide these
+    # User fields — only user can provide, cannot be inferred
     "document_ref_number": "user",
     "investigation_team": "user",
-    "sequence_of_events": "user",
-    "immediate_actions": "user",
-    "reference_docs": "user",
-    "historical_similar_events": "user",
-    "historical_data_source": "user",
     "gemba_walk": "user",
+
+    # Hybrid fields — extract from narrative if mentioned, ask if not
+    "sequence_of_events": "hybrid",
+    "immediate_actions": "hybrid",
+    "reference_docs": "hybrid",
+    "historical_similar_events": "hybrid",
+    "historical_data_source": "hybrid",
 
     # Analysis fields — agent MUST fill from whatever it has
     "description": "analysis",
@@ -34,10 +36,10 @@ FIELD_CLASS: dict[str, str] = {
     "five_why": "analysis",
     "root_causes": "analysis",
     "brainstorming": "analysis",
-    "fishbone": "analysis",
+    "fishbone": "optional",
     "process_mapping": "analysis",
-    "fault_tree": "analysis",
-    "pareto": "analysis",
+    "fault_tree": "optional",
+    "pareto": "optional",
     "data_summary": "analysis",
     "impact_product_quality": "analysis",
     "impact_other_products": "analysis",
@@ -111,14 +113,15 @@ QUESTION_PRIORITY: list[dict] = [
 FIELD_SOP_RULES: dict[str, str] = {
     "source_type": 'Must be exactly one of: "Deviation", "OOS", "OOT", "Customer Complaint".',
     "source_category": 'Must be exactly one of: "Critical", "Major", "Minor". IT/system/documentation = Minor, product impact = Major, patient safety = Critical.',
-    "description": "Use What, Where, When, Who, Which, How structure per SOP 7.3.2.",
+    "description": "Use What, Where, When, Who, Which, How structure per SOP 7.3.2. PRESERVE ALL details from user input — names, emp IDs, dates, counts, desired state, actual state, delay justification, attachment references. Do NOT summarize or condense. The description should be at least as detailed as the original input.",
     "preliminary_impact": "Initial assessment before full investigation. State what systems/products/processes are potentially affected.",
     "immediate_actions": "Actions taken to minimize impact. If not applicable, provide justification per SOP 7.4.1.",
     "historical_timeframe": "Minimum 12 months per SOP 7.4.3.1. Justify if shorter.",
     "five_why": "Build Why1 through Why5 chain. Each Why must follow logically from the previous answer.",
     "root_causes": "State as 'Definitive', 'Most Probable', or 'Contributing Factor'. Per SOP 7.5.11.",
-    "corrective_actions": "Actions to eliminate root cause. Each must have responsibility and target timeline.",
-    "preventive_actions": "Actions to prevent recurrence. Each must have responsibility and target timeline.",
+    "corrections": "Immediate corrections already taken. Each action as: numbered item, action text, department, 'Completed' or date. Do NOT include column headers like 'Sl. No.' or 'Responsibility' — the report template adds those.",
+    "corrective_actions": "Actions to eliminate root cause. Each action as: numbered item, action text, department, relative timeline (e.g. 'Within 15 working days from approval'). NEVER use specific calendar dates. Do NOT include column headers like 'Sl. No.' — the report template adds those.",
+    "preventive_actions": "Actions to prevent recurrence. Each action as: numbered item, action text, department, relative timeline (e.g. 'Within 30 working days from approval'). NEVER use specific calendar dates. Do NOT include column headers like 'Sl. No.' — the report template adds those.",
     "conclusion": "Summarize: what happened, root cause, impact assessment, and CAPAs. Per SOP 7.8.",
     "impact_product_quality": "Assess impact on product quality. For IT/system deviations, explain why there is no product impact.",
     "impact_other_products": "Assess if other products in the same facility/lab could be affected.",
@@ -141,10 +144,15 @@ def get_priority_questions(empty_field_ids: set[str], max_questions: int = 3) ->
 
 
 def get_analysis_field_ids() -> list[str]:
-    """Return all field IDs classified as 'analysis'."""
-    return [fid for fid, cls in FIELD_CLASS.items() if cls == "analysis"]
+    """Return all field IDs classified as 'analysis' or 'hybrid'."""
+    return [fid for fid, cls in FIELD_CLASS.items() if cls in ("analysis", "hybrid")]
 
 
 def get_user_field_ids() -> list[str]:
     """Return all field IDs classified as 'user'."""
     return [fid for fid, cls in FIELD_CLASS.items() if cls == "user"]
+
+
+def get_askable_field_ids() -> list[str]:
+    """Return field IDs the agent should ask about if empty (user + hybrid)."""
+    return [fid for fid, cls in FIELD_CLASS.items() if cls in ("user", "hybrid")]

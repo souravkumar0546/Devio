@@ -72,11 +72,31 @@ export async function switchModel(sessionId, modelId) {
   return res.json();
 }
 
-export async function sendMessage(sessionId, message) {
-  const res = await request(`/chat/${sessionId}`, {
+export async function sendMessage(sessionId, message, files = []) {
+  const formData = new FormData();
+  formData.append('message', message);
+  for (const file of files) {
+    formData.append('files', file);
+  }
+  // Don't set Content-Type — browser sets it with boundary for multipart
+  const headers = {};
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
+  const res = await fetch(`${BASE}/chat/${sessionId}`, {
     method: 'POST',
-    body: JSON.stringify({ message }),
+    headers,
+    body: formData,
   });
+  if (res.status === 401) {
+    clearToken();
+    window.location.reload();
+    throw new Error('Session expired. Please login again.');
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || 'Request failed');
+  }
   return res.json();
 }
 

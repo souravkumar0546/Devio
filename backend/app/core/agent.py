@@ -20,9 +20,12 @@ from app.models.message import Message, MessageRole
 from app.generation.llm import get_provider
 from app.generation.style import get_style_examples_for_section
 from app.core.sop_rules import validate_sop_compliance
+from app.core.rubric_config import adjust_priority_questions, get_scorecard_block
+from app.core.rubric_rules import validate_rubric_compliance
 from app.core.field_config import (
     FIELD_CLASS, FIELD_SOP_RULES,
     get_priority_questions, get_analysis_field_ids, get_user_field_ids,
+    get_askable_field_ids,
 )
 from app.core.prompts import PHASE1_SYSTEM, PHASE1_USER_CONTEXT, PHASE2_SYSTEM
 
@@ -224,6 +227,9 @@ async def _write_field_gmp(provider, field_id: str, raw_value: str, session: Ses
         raw_facts=raw_value,
         style_example=style_ex,
     )
+    scorecard_block = get_scorecard_block(field_id, session)
+    if scorecard_block:
+        prompt += "\n" + scorecard_block
 
     try:
         gmp_text = await provider.write_section(prompt)
@@ -236,22 +242,131 @@ async def _write_field_gmp(provider, field_id: str, raw_value: str, session: Ses
 
 # ── Auto-fill abbreviations from content ──
 
+KNOWN_ABBREVIATIONS: dict[str, str] = {
+    "GMP": "Good Manufacturing Practice",
+    "SOP": "Standard Operating Procedure",
+    "QA": "Quality Assurance",
+    "QC": "Quality Control",
+    "QMS": "Quality Management System",
+    "CAPA": "Corrective and Preventive Action",
+    "OOS": "Out of Specification",
+    "OOT": "Out of Trend",
+    "PR": "Problem Report",
+    "LMS": "Learning Management System",
+    "CIP": "Clean in Place",
+    "SIP": "Sterilize in Place",
+    "WFI": "Water for Injection",
+    "PW": "Purified Water",
+    "API": "Active Pharmaceutical Ingredient",
+    "FP": "Finished Product",
+    "RM": "Raw Material",
+    "PM": "Preventive Maintenance",
+    "IQ": "Installation Qualification",
+    "OQ": "Operational Qualification",
+    "PQ": "Performance Qualification",
+    "DQ": "Design Qualification",
+    "FAT": "Factory Acceptance Test",
+    "SAT": "Site Acceptance Test",
+    "URS": "User Requirement Specification",
+    "FRS": "Functional Requirement Specification",
+    "CSV": "Computer System Validation",
+    "SAP": "Systems, Applications and Products",
+    "HR": "Human Resources",
+    "IT": "Information Technology",
+    "SSO": "Single Sign-On",
+    "RCA": "Root Cause Analysis",
+    "EHS": "Environment, Health and Safety",
+    "BMR": "Batch Manufacturing Record",
+    "BPR": "Batch Packaging Record",
+    "SDS": "Safety Data Sheet",
+    "MSDS": "Material Safety Data Sheet",
+    "PPE": "Personal Protective Equipment",
+    "GDP": "Good Documentation Practice",
+    "GLP": "Good Laboratory Practice",
+    "ICH": "International Council for Harmonisation",
+    "FDA": "Food and Drug Administration",
+    "WHO": "World Health Organization",
+    "HVAC": "Heating, Ventilation and Air Conditioning",
+    "AHU": "Air Handling Unit",
+    "LAF": "Laminar Air Flow",
+    "HEPA": "High Efficiency Particulate Air",
+    "EDMS": "Electronic Document Management System",
+    "ERP": "Enterprise Resource Planning",
+    "LIMS": "Laboratory Information Management System",
+    "MFR": "Master Formula Record",
+    "BOM": "Bill of Materials",
+    "COA": "Certificate of Analysis",
+    "MOC": "Management of Change",
+    "FMEA": "Failure Mode and Effects Analysis",
+    "FTA": "Fault Tree Analysis",
+    "NA": "Not Applicable",
+    "ID": "Identification",
+    "Emp": "Employee",
+    "HOD": "Head of Department",
+}
+
+
 def _extract_abbreviations(session: Session) -> str:
-    """Scan all filled fields for uppercase abbreviations."""
+    """Scan all filled fields for uppercase abbreviations and return with full forms."""
     abbrevs = set()
     for f in session.fields.values():
         if f.value:
             found = re.findall(r'\b[A-Z]{2,6}\b', f.value)
             abbrevs.update(found)
 
-    # Filter out common non-abbreviations
+    # Filter out common non-abbreviations and Roman numerals
     skip = {"THE", "AND", "FOR", "BUT", "NOT", "ALL", "ARE", "WAS", "HAS", "HAD",
-            "WILL", "CAN", "MAY", "MUST", "FROM", "WITH", "THIS", "THAT", "BEEN"}
+            "WILL", "CAN", "MAY", "MUST", "FROM", "WITH", "THIS", "THAT", "BEEN",
+            "NO", "OR", "IF", "SO", "AS", "BY", "TO", "IN", "ON", "AT", "OF",
+            "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII",
+            "AN", "IS", "DO", "UP", "HE", "WE", "AM", "BE", "GO"}
     abbrevs -= skip
 
     if not abbrevs:
         return ""
-    return ", ".join(sorted(abbrevs))
+
+    lines = []
+    unknown = []
+    for abbr in sorted(abbrevs):
+        full_form = KNOWN_ABBREVIATIONS.get(abbr, "")
+        if full_form:
+            lines.append(f"{abbr} - {full_form}")
+        else:
+            unknown.append(abbr)
+    return lines, unknown
+
+
+async def _fill_abbreviations(session: Session, provider):
+    """Extract abbreviations from content. Use hardcoded dict + LLM for unknowns."""
+    known_lines, unknown = _extract_abbreviations(session)
+
+    if unknown:
+        # Ask LLM to expand unknown abbreviations
+        try:
+            abbr_list = ", ".join(unknown)
+            prompt = (
+                f"Expand these abbreviations used in a GMP pharmaceutical investigation report. "
+                f"Return ONLY the expansions in the format 'ABBR - Full Form', one per line. "
+                f"If you cannot determine the expansion, skip it.\n\n{abbr_list}"
+            )
+            result = await provider.write_section(prompt)
+            for line in result.strip().split("\n"):
+                line = line.strip()
+                if " - " in line and line.split(" - ")[0].strip().isupper():
+                    known_lines.append(line)
+        except Exception as e:
+            print(f"[ABBREV] LLM expansion failed: {e}")
+            # Fall back to just the abbreviation without full form
+            for abbr in unknown:
+                known_lines.append(abbr)
+
+    if not known_lines:
+        return
+
+    known_lines.sort()
+    session.fields["abbreviations"].value = "\n".join(known_lines)
+    session.fields["abbreviations"].status = FieldStatus.FILLED
+    session.fields["abbreviations"].last_edited_by = "auto"
 
 
 # ── Build chat response (deterministic) ──
@@ -263,6 +378,7 @@ def _build_chat_response(
     priority_questions: list[dict],
     intent: str,
     session: Session,
+    fields_cleared: list[str] = None,
 ) -> str:
     """Build the agent's chat response. No LLM call — deterministic."""
     parts = []
@@ -273,13 +389,19 @@ def _build_chat_response(
 
     new_count = len(fields_written)
     updated_count = len(fields_rewritten)
+    cleared_count = len(fields_cleared or [])
 
-    if new_count > 0 and updated_count > 0:
-        parts.append(f"I've filled {new_count} sections and updated {updated_count} based on your input.")
-    elif new_count > 0:
-        parts.append(f"I've filled {new_count} sections of the investigation report.")
-    elif updated_count > 0:
-        parts.append(f"I've updated {updated_count} sections with the new information.")
+    action_parts = []
+    if new_count > 0:
+        action_parts.append(f"filled {new_count} sections")
+    if updated_count > 0:
+        action_parts.append(f"updated {updated_count} sections")
+    if cleared_count > 0:
+        cleared_names = [session.fields[fid].label for fid in (fields_cleared or []) if fid in session.fields]
+        action_parts.append(f"cleared {', '.join(cleared_names)}")
+
+    if action_parts:
+        parts.append("I've " + " and ".join(action_parts) + ".")
 
     # Low confidence flags
     if low_confidence_fields:
@@ -312,11 +434,11 @@ def _update_phase(session: Session):
 
 # ── Main entry point ──
 
-async def process_user_message(session: Session, user_text: str) -> str:
+async def process_user_message(session: Session, user_text: str, attachments: list = None) -> str:
     """Process a user message through the two-phase pipeline."""
 
     # Record user message
-    user_msg = Message(role=MessageRole.USER, content=user_text)
+    user_msg = Message(role=MessageRole.USER, content=user_text, attachments=attachments or [])
     session.add_message(user_msg)
 
     # ── PRE-PROCESSING ──
@@ -333,7 +455,8 @@ async def process_user_message(session: Session, user_text: str) -> str:
         intent = result.get("intent", "new_info")
         extractions = result.get("extractions", [])
         affected_fields = result.get("affected_fields", [])
-        print(f"[PHASE1] Intent: {intent}, Extracted: {len(extractions)} fields, Affected: {affected_fields}")
+        clear_fields = result.get("clear_fields", [])
+        print(f"[PHASE1] Intent: {intent}, Extracted: {len(extractions)} fields, Affected: {affected_fields}, Clear: {clear_fields}")
     except Exception as e:
         print(f"[PHASE1] FAILED: {e}")
         import traceback; traceback.print_exc()
@@ -344,6 +467,47 @@ async def process_user_message(session: Session, user_text: str) -> str:
         ))
         return f"I encountered an error analyzing your message. Please try again."
 
+    # ── QUESTION INTENT: answer only, do NOT touch fields ──
+    if intent == "question":
+        # Build context from filled fields so the LLM can answer accurately
+        field_summary = []
+        for fid, f in session.fields.items():
+            if f.value:
+                field_summary.append(f"{f.label}: {f.value[:200]}")
+        context = "\n".join(field_summary[:20])
+
+        try:
+            q_prompt = (
+                f"You are Devio, a GMP investigation assistant at Syngene. "
+                f"The user asked: '{user_text}'\n\n"
+                f"Answer based on the current investigation report:\n{context}\n\n"
+                f"Answer concisely in 2-3 sentences using specific details from the report. "
+                f"Do NOT make up information not in the report."
+            )
+            agent_text = await provider.write_section(q_prompt)
+            agent_text = _strip_markdown(agent_text)
+        except Exception:
+            agent_text = "I can help with that. Could you clarify what you'd like me to do?"
+
+        session.add_message(Message(
+            role=MessageRole.AGENT,
+            content=agent_text,
+            fields_updated=[],
+        ))
+        return agent_text
+
+    # ── CLEAR FIELDS (user said "remove X") ──
+    fields_cleared = []
+    for fid in clear_fields:
+        if fid in session.fields and session.fields[fid].value:
+            old = session.fields[fid].value
+            session.fields[fid].value = ""
+            session.fields[fid].status = FieldStatus.EMPTY
+            session.fields[fid].last_edited_by = "agent"
+            session.record_field_edit(fid, old, "", "agent")
+            fields_cleared.append(fid)
+            print(f"[CLEAR] Cleared {fid}")
+
     # ── SMART MERGE ──
     to_write = _compute_fields_to_write(session, extractions, affected_fields, intent)
     print(f"[MERGE] {len(to_write)} fields queued for Phase 2 writing")
@@ -352,6 +516,17 @@ async def process_user_message(session: Session, user_text: str) -> str:
     existing_filled = {fid for fid, f in session.fields.items() if f.value}
     fields_written = []
     fields_rewritten = []
+
+    # Commit deterministic short fields (source_type, source_category, ...) before
+    # the parallel Phase 2 writes so this turn's scorecard selection sees them.
+    # Original values are kept so the audit trail records the true old value.
+    pre_commit_old: dict[str, str] = {}
+    for ext in to_write:
+        if ext["field_id"] in SHORT_FIELD_RULES:
+            sanitized = _sanitize_field(ext["field_id"], ext["value"])
+            if sanitized:
+                pre_commit_old[ext["field_id"]] = session.fields[ext["field_id"]].value
+                session.fields[ext["field_id"]].value = sanitized
 
     # ── PHASE 2: Write GMP Sections (parallel) ──
     if to_write:
@@ -373,7 +548,7 @@ async def process_user_message(session: Session, user_text: str) -> str:
             if not gmp_text.strip():
                 continue
 
-            old_value = session.fields[fid].value
+            old_value = pre_commit_old.get(fid, session.fields[fid].value)
             session.fields[fid].value = gmp_text
             session.fields[fid].status = FieldStatus.FILLED
             session.fields[fid].last_edited_by = "agent"
@@ -393,25 +568,25 @@ async def process_user_message(session: Session, user_text: str) -> str:
 
     # ── POST-PROCESSING ──
 
-    # Auto-fill abbreviations from all content
-    abbrevs = _extract_abbreviations(session)
-    if abbrevs and not session.fields["abbreviations"].value:
-        session.fields["abbreviations"].value = abbrevs
-        session.fields["abbreviations"].status = FieldStatus.FILLED
-        session.fields["abbreviations"].last_edited_by = "auto"
+    # Auto-fill abbreviations (hardcoded dict + LLM for unknowns)
+    await _fill_abbreviations(session, provider)
 
     # SOP compliance check
     warnings = validate_sop_compliance(session)
 
-    # Determine priority questions
+    # Scorecard compliance check (Annexure-02/03)
+    rubric_warnings = validate_rubric_compliance(session)
+
+    # Determine priority questions — ask about user + hybrid fields still empty after extraction
     empty_user_fields = {
-        fid for fid in get_user_field_ids()
+        fid for fid in get_askable_field_ids()
         if not session.fields[fid].value
     }
     priority_questions = get_priority_questions(empty_user_fields)
+    priority_questions = adjust_priority_questions(priority_questions, session)
 
     # Build chat response
-    all_updated = fields_written + fields_rewritten
+    all_updated = fields_written + fields_rewritten + fields_cleared
     low_conf_for_response = [(fid, c) for fid, c in low_confidence] if to_write else []
 
     agent_text = _build_chat_response(
@@ -421,15 +596,16 @@ async def process_user_message(session: Session, user_text: str) -> str:
         priority_questions=priority_questions,
         intent=intent,
         session=session,
+        fields_cleared=fields_cleared,
     )
 
     # Append SOP warnings
     if warnings:
         agent_text += "\n\n" + "\n".join(f"SOP Note: {w}" for w in warnings)
 
-    # Handle question intent — need a real LLM response
-    if intent == "question" and not agent_text.strip():
-        agent_text = "I can help with that. Could you provide more details about what you'd like to know?"
+    # Append scorecard warnings
+    if rubric_warnings:
+        agent_text += "\n\n" + "\n".join(f"Scorecard Note: {w}" for w in rubric_warnings)
 
     _update_phase(session)
 

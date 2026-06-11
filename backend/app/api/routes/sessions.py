@@ -103,6 +103,7 @@ def get_session(session_id: str):
                 "content": m.content,
                 "timestamp": m.timestamp.isoformat(),
                 "fields_updated": m.fields_updated,
+                "attachments": [{"filename": a.filename, "size": a.size} for a in m.attachments],
             }
             for m in session.messages
         ],
